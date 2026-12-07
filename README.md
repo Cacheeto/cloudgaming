@@ -51,12 +51,9 @@ dejan todo listo: Tailscale, Sunshine y el panel, que arranca solo.
 
 - **Linux** (Fedora, Bazzite y otras atómicas, Ubuntu, Debian, Arch, openSUSE): ver
   [`host/linux/LEEME.txt`](host/linux/LEEME.txt).
-- **Windows**: ver [`host/instalador/LEEME.md`](host/instalador/LEEME.md). También deja
-  listo lo del navegador (moonlight-web-stream y la dirección HTTPS).
+- **Windows**: ver [`host/instalador/LEEME.md`](host/instalador/LEEME.md).
 
-El instalador de Linux todavía no instala lo del navegador: en
-[`config/moonlight-web-stream.service`](config/moonlight-web-stream.service) está cómo se arma a
-mano (el panel lo usa con `-navegador`).
+Los dos dejan listo también lo del navegador (moonlight-web-stream y la dirección HTTPS).
 
 Al terminar te dicen cómo bajar la app al celu desde la misma PC.
 

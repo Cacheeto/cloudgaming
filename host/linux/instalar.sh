@@ -3,7 +3,9 @@
 # CloudGaming. Instala (o completa) lo que falte:
 #   1. Tailscale: la red privada entre el celu y la PC, con tu cuenta.
 #   2. Sunshine: el que manda la imagen al celu y recibe los controles.
-#   3. CloudGaming Host: el panel que usa la app; arranca solo al entrar a la sesión.
+#   3. moonlight-web-stream: para jugar desde el navegador, a través del host.
+#   4. CloudGaming Host: el panel que usa la app; arranca solo al entrar a la sesión.
+#   5. La dirección segura (HTTPS) de Tailscale, para usar el joystick en el navegador.
 #
 # Se corre con tu usuario, no con sudo: la clave de administrador la pide solo para instalar.
 #   ./instalar.sh                instalar o completar todo
@@ -22,6 +24,14 @@ PUERTO=47777
 SUNSHINE_REPO=SunshineStream/Sunshine
 SUNSHINE_FLATPAK=dev.lizardbyte.app.Sunshine
 SUNSHINE_UNIDADES="app-dev.lizardbyte.app.Sunshine.service sunshine.service homebrew.sunshine.service"
+# Jugar desde el navegador: moonlight-web-stream (libre, de GitHub), una versión conocida
+# con su huella. Solo escucha en la propia PC: se entra por el host (/navegador/).
+NAVEGADOR_VERSION=3.0.2
+NAVEGADOR_URL=https://github.com/MrCreativ3001/moonlight-web-stream/releases/download/v$NAVEGADOR_VERSION/moonlight-web-x86_64-unknown-linux-gnu.tar.gz
+NAVEGADOR_SHA256=4b6de5c1c35553e9d35bd67a3343ebd01f67d0a4216116c09b78b12adccc03df
+NAVEGADOR=$DESTINO/navegador
+NAVEGADOR_UNIDAD=cloudgaming-navegador.service
+NAVEGADOR_PUERTO=47779
 # Solo para probar el instalador en una máquina sin nadie delante: no espera el inicio de
 # sesión de Tailscale.
 SIN_LOGIN=${CLOUDGAMING_SIN_LOGIN:-}
@@ -91,11 +101,11 @@ trap 'rm -rf "$TMP"' EXIT
 
 if [ "$MODO" = desinstalar ]; then
   titulo "Quitar CloudGaming Host"
-  systemctl --user disable --now "$UNIDAD" 2>/dev/null || true
-  rm -f "$UNIDADES/$UNIDAD"
+  systemctl --user disable --now "$UNIDAD" "$NAVEGADOR_UNIDAD" 2>/dev/null || true
+  rm -f "$UNIDADES/$UNIDAD" "$UNIDADES/$NAVEGADOR_UNIDAD"
   systemctl --user daemon-reload
   rm -rf "$DESTINO"
-  ok "CloudGaming Host quitado. Tailscale y Sunshine quedan instalados."
+  ok "CloudGaming Host y el stream para el navegador quitados. Tailscale y Sunshine quedan instalados."
   dice "Tus datos (consumo, sesiones, acceso a Sunshine) siguen en $DATOS: borralos a mano si querés."
   exit 0
 fi
@@ -352,29 +362,129 @@ paso_cortafuegos() {
   fi
 }
 
-# ------------------------------------------------------------------ 3. CloudGaming Host
+# ------------------------------------------------------------------ 3. Navegador
 
-# host_responde: el panel contesta en su puerto (con bash solo: curl puede no estar).
-host_responde() {
-  for _ in $(seq 1 20); do
-    if (exec 3<>"/dev/tcp/127.0.0.1/$PUERTO" &&
-      printf 'GET /api/hola HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 &&
-      grep -q '"cloudgaming"' <&3) 2>/dev/null; then
+# La PC del dueño del proyecto ya tiene su panel (cloudgaming-panel.service) y su
+# moonlight-web armados a mano: ahí no se toca nada.
+pc_armada_a_mano() { systemctl --user cat cloudgaming-panel.service >/dev/null 2>&1; }
+
+# Su configuración: escucha en la propia PC, el host le dice quién entra (encabezado) y
+# sus datos (usuario y emparejamiento) van con los del host, así sobreviven a desinstalar.
+config_navegador() {
+  cat <<FIN
+{
+  "data_storage": {"type": "json", "path": "$DATOS/navegador/data.json",
+    "session_expiration_check_interval": {"secs": 300, "nanos": 0}},
+  "webrtc": {
+    "ice_servers": [{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:3478"],
+      "username": "", "credential": ""}],
+    "ice_server_script": null, "port_range": {"min": 40000, "max": 40100},
+    "nat_1to1": null, "include_loopback_candidates": true
+  },
+  "web_server": {
+    "bind_address": "127.0.0.1:$NAVEGADOR_PUERTO", "certificate": null,
+    "url_path_prefix": "/navegador", "session_cookie_secure": true,
+    "session_cookie_expiration": {"secs": 86400, "nanos": 0},
+    "first_login_create_admin": true, "first_login_assign_global_hosts": true,
+    "forwarded_header": {"username_header": "X-Cloudgaming-Usuario",
+      "auto_create_missing_user": true, "ignore_case": false}
+  },
+  "moonlight": {"default_http_port": 47989, "pair_device_name": "CloudGaming-Web"},
+  "log": {"level_filter": "INFO", "file_path": null, "dev_venator": false}
+}
+FIN
+}
+
+paso_navegador() {
+  titulo "3. Jugar desde el navegador (moonlight-web-stream)"
+  if pc_armada_a_mano; then
+    ok "esta PC ya tiene su panel armado a mano: lo dejo como está"
+    return
+  fi
+  local al_dia=false config_al_dia=false
+  [ -x "$NAVEGADOR/web-server" ] && [ "$(cat "$NAVEGADOR/version.txt" 2>/dev/null)" = "$NAVEGADOR_VERSION" ] && al_dia=true
+  config_navegador | cmp -s - "$NAVEGADOR/server/config.json" && config_al_dia=true
+  if $al_dia && $config_al_dia && systemctl --user is-enabled --quiet "$NAVEGADOR_UNIDAD" 2>/dev/null &&
+    systemctl --user is-active --quiet "$NAVEGADOR_UNIDAD"; then
+    ok "listo para jugar desde el navegador"
+    return
+  fi
+  if ! $al_dia; then
+    falta "falta el stream para el navegador (o es otra versión)"
+  elif ! $config_al_dia; then
+    falta "el stream para el navegador hay que acomodarlo"
+  else
+    falta "el stream para el navegador no está andando"
+  fi
+  revisando && return
+
+  if ! $al_dia; then
+    dice "Lo bajo (moonlight-web-stream $NAVEGADOR_VERSION, libre, de GitHub)…"
+    bajar "$NAVEGADOR_URL" "$TMP/navegador.tar.gz"
+    echo "$NAVEGADOR_SHA256  $TMP/navegador.tar.gz" | sha256sum -c --status ||
+      error "el stream para el navegador que bajé no es el esperado (otra huella)"
+    systemctl --user stop "$NAVEGADOR_UNIDAD" 2>/dev/null || true
+    mkdir -p "$TMP/navegador"
+    tar -xzf "$TMP/navegador.tar.gz" -C "$TMP/navegador"
+    # (el paquete oficial trae el programa sin permiso de ejecución: install se lo da)
+    [ -f "$TMP/navegador/package/web-server" ] || error "el paquete del navegador no trae lo esperado"
+    # La configuración (server/) se conserva; el programa y la página se reemplazan.
+    mkdir -p "$NAVEGADOR/server"
+    rm -rf "$NAVEGADOR/static"
+    cp -r "$TMP/navegador/package/static" "$NAVEGADOR/"
+    install -m 755 "$TMP/navegador/package/web-server" "$NAVEGADOR/web-server"
+    echo "$NAVEGADOR_VERSION" >"$NAVEGADOR/version.txt"
+  fi
+  mkdir -p "$NAVEGADOR/server" "$DATOS/navegador" "$UNIDADES"
+  config_navegador >"$NAVEGADOR/server/config.json"
+  cat >"$UNIDADES/$NAVEGADOR_UNIDAD" <<FIN
+[Unit]
+Description=CloudGaming: el stream para el navegador (moonlight-web-stream)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/.local/share/cloudgaming-host/navegador
+ExecStart=%h/.local/share/cloudgaming-host/navegador/web-server run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+FIN
+  systemctl --user daemon-reload
+  systemctl --user enable "$NAVEGADOR_UNIDAD" >/dev/null 2>&1
+  systemctl --user restart "$NAVEGADOR_UNIDAD"
+  responde "$NAVEGADOR_PUERTO" /navegador/api/hosts HTTP ||
+    error "el stream para el navegador no arrancó (mirá: journalctl --user -u $NAVEGADOR_UNIDAD)"
+  ok "listo para jugar desde el navegador (el host lo empareja con Sunshine solo)"
+}
+
+# ------------------------------------------------------------------ 4. CloudGaming Host
+
+# responde PUERTO RUTA TEXTO: algo contesta en la propia PC con ese texto en la respuesta
+# (con bash solo: curl puede no estar).
+responde() {
+  for _ in $(seq 1 30); do
+    if (exec 3<>"/dev/tcp/127.0.0.1/$1" &&
+      printf 'GET %s HTTP/1.0\r\nHost: localhost\r\n\r\n' "$2" >&3 &&
+      grep -q "$3" <&3) 2>/dev/null; then
       return 0
     fi
     sleep 0.5
   done
   return 1
 }
+host_responde() { responde "$PUERTO" /api/hola '"cloudgaming"'; }
 
 paso_host() {
-  titulo "3. CloudGaming Host (el panel que usa la app)"
+  titulo "4. CloudGaming Host (el panel que usa la app)"
   if systemctl --user cat cloudgaming-panel.service >/dev/null 2>&1; then
     ok "esta PC ya tiene su panel CloudGaming (cloudgaming-panel.service): lo dejo como está"
     return
   fi
   local al_dia=false
-  [ -x "$DESTINO/cloudgaming-host" ] && cmp -s "$HOST_NUEVO" "$DESTINO/cloudgaming-host" && al_dia=true
+  [ -x "$DESTINO/cloudgaming-host" ] && cmp -s "$HOST_NUEVO" "$DESTINO/cloudgaming-host" &&
+    grep -q -- "-navegador " "$UNIDADES/$UNIDAD" 2>/dev/null && al_dia=true
   if $al_dia && systemctl --user is-enabled --quiet "$UNIDAD" 2>/dev/null &&
     systemctl --user is-active --quiet "$UNIDAD"; then
     ok "CloudGaming Host instalado y andando"
@@ -389,10 +499,10 @@ paso_host() {
   cat >"$UNIDADES/$UNIDAD" <<EOF
 [Unit]
 Description=CloudGaming Host (el panel de la PC para la app CloudGaming)
-After=tailscaled.service
+After=tailscaled.service $NAVEGADOR_UNIDAD
 
 [Service]
-ExecStart=%h/.local/share/cloudgaming-host/cloudgaming-host
+ExecStart=%h/.local/share/cloudgaming-host/cloudgaming-host -navegador http://127.0.0.1:$NAVEGADOR_PUERTO
 Restart=on-failure
 RestartSec=5
 Nice=10
@@ -407,12 +517,56 @@ EOF
   ok "CloudGaming Host instalado y andando (puerto $PUERTO)"
 }
 
+# ------------------------------------------------------------------ 5. HTTPS
+
+# direccion_segura: https://<nombre de la PC en Tailscale>/
+direccion_segura() {
+  local nombre
+  nombre=$(tailscale status --json --peers=false 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)".*/\1/p' | head -1)
+  if [ -n "$nombre" ]; then echo "https://${nombre%.}/"; else echo "https://<esta PC>.<tu red>.ts.net/"; fi
+}
+
+# paso_https: el menú también en https://<pc>.<red>.ts.net (tailscale serve). La app no lo
+# necesita; el navegador sí, para dejar usar el joystick. Si la red de Tailscale todavía no
+# tiene HTTPS, Tailscale da un enlace para activarlo: se muestra y no se espera.
+paso_https() {
+  titulo "5. Dirección segura para el navegador (HTTPS de Tailscale)"
+  if pc_armada_a_mano; then
+    ok "esta PC ya tiene su panel armado a mano: lo dejo como está"
+    return
+  fi
+  if tailscale serve status --json 2>/dev/null | grep -q "127.0.0.1:$PUERTO"; then
+    ok "el menú tiene dirección segura: $(direccion_segura)"
+    return
+  fi
+  falta "el menú no tiene dirección segura (sin ella, en el navegador no anda el joystick)"
+  revisando && return
+  if [ -n "$SIN_LOGIN" ]; then
+    dice "(prueba: sin sesión de Tailscale no se puede)"
+    return
+  fi
+  local salida enlace
+  if salida=$(timeout 25 tailscale serve --bg --yes "http://127.0.0.1:$PUERTO" 2>&1); then
+    ok "el menú tiene dirección segura: $(direccion_segura)"
+    return
+  fi
+  enlace=$(grep -o 'https://[^ ]*tailscale\.com[^ ]*' <<<"$salida" | head -1 || true)
+  if [ -n "$enlace" ]; then
+    dice "Tu red de Tailscale todavía no tiene HTTPS. Abrí esta página, aceptala y volvé a"
+    dice "correr este instalador (lo demás ya queda listo):"
+    dice "  ${N}$enlace${F}"
+    if command -v xdg-open >/dev/null; then xdg-open "$enlace" >/dev/null 2>&1 & fi
+  else
+    dice "No pude activar la dirección segura; desde el navegador se puede jugar igual, pero sin joystick."
+  fi
+}
+
 # ------------------------------------------------------------------ todo junto
 
 if [ "$MODO" = instalar ]; then
   [ -x "$HOST_NUEVO" ] || error "falta el programa cloudgaming-host al lado de este instalador"
   titulo "CloudGaming: preparar esta PC para jugar desde el celu"
-  dice "Instalo lo que falte de Tailscale, Sunshine y CloudGaming Host."
+  dice "Instalo lo que falte de Tailscale, Sunshine, CloudGaming Host y el stream para el navegador."
   dice "Para instalar te puede pedir tu clave de administrador."
   if $PREGUNTAR; then
     read -r -p "    ¿Seguimos? [S/n] " sigo
@@ -423,7 +577,9 @@ fi
 paso_tailscale
 paso_sunshine
 paso_cortafuegos
+paso_navegador
 paso_host
+paso_https
 
 if revisando; then
   echo
@@ -447,6 +603,10 @@ dice "   e instalá la app (Android te pide permiso para instalar desde el naveg
 dice "   Para una tele con Android TV: cloudgaming-tv.apk en la misma dirección."
 dice "2. Abrí CloudGaming y entrá con la misma cuenta de Tailscale que usaste en esta PC."
 dice "   La app encuentra esta PC sola."
+dice "3. Para agregar juegos (de Steam, Lutris o Faugus): en el menú, «Jugar» → «Agregar un juego»."
+echo
+dice "Desde el navegador de otra PC o notebook (con Tailscale y tu misma cuenta):"
+dice "   ${N}$(direccion_segura)${F} → el mismo menú; elegís el juego y se abre ahí."
 echo
 dice "Consejos:"
 dice "• Que la sesión de esta PC arranque sola al prenderla (inicio de sesión automático):"

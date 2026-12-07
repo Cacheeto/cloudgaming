@@ -1,12 +1,20 @@
 CloudGaming Host para Linux
 ===========================
 
-Deja esta PC lista para jugar desde el celu con la app CloudGaming.
-Instala lo que falte:
+Deja esta PC lista para jugar desde el celu con la app CloudGaming, y también
+desde el navegador de otra PC o notebook. Instala lo que falte:
 
   1. Tailscale: la red privada entre el celu y la PC, con tu cuenta.
   2. Sunshine: el que manda la imagen al celu y recibe los controles.
-  3. CloudGaming Host: el panel que usa la app. Arranca solo al entrar a la sesión.
+  3. moonlight-web-stream: para jugar desde el navegador. Lo baja de GitHub (una
+     versión conocida, comprobando su huella) y el panel lo empareja con Sunshine solo.
+  4. CloudGaming Host: el panel que usa la app. Arranca solo al entrar a la sesión.
+  5. La dirección segura de Tailscale (https://<tu-pc>.<tu-red>.ts.net/): el mismo
+     menú en el navegador, con joystick. Si tu red de Tailscale todavía no tiene
+     HTTPS, te muestra el enlace para activarlo.
+
+Desde el menú, «Jugar» → «Agregar un juego» suma los juegos instalados de Steam,
+Lutris o Faugus: se abren directo y «Terminar sesión» los cierra.
 
 Cómo se usa
 -----------
@@ -21,7 +29,12 @@ Al final te dice cómo instalar la app en el celu.
 Otras opciones:
 
     ./instalar.sh --revisar       muestra qué está y qué falta, sin tocar nada
-    ./instalar.sh --desinstalar   quita CloudGaming Host (Tailscale y Sunshine quedan)
+    ./instalar.sh --desinstalar   quita CloudGaming Host y el stream para el navegador
+                                  (Tailscale y Sunshine quedan)
+
+Si ya lo tenías instalado, correlo de nuevo: actualiza lo que haga falta y conserva lo
+tuyo (el acceso a Sunshine, el consumo de datos y el emparejamiento del navegador, en
+~/.config/cloudgaming-panel).
 
 Anda en Fedora, Ubuntu (y Mint, Pop!_OS, Zorin), Debian 13, Arch (y Manjaro,
 EndeavourOS, CachyOS) y openSUSE, en PC de 64 bits.

@@ -5,7 +5,9 @@
 //  1. Tailscale: la red privada entre el celu y la PC, con tu cuenta.
 //  2. Sunshine: el que manda la imagen al celu y recibe los controles, con ViGEmBus,
 //     el mando virtual (sin él, el joystick no llega a los juegos).
-//  3. CloudGaming Host: el panel que usa la app; arranca solo al entrar a Windows.
+//  3. moonlight-web-stream: para jugar desde el navegador (lo abre el host, sin ventana).
+//  4. CloudGaming Host: el panel que usa la app; arranca solo al entrar a Windows.
+//  5. La dirección segura (HTTPS) de Tailscale, para usar el joystick en el navegador.
 //
 // Es la versión para Windows de linux/instalar.sh, con los mismos pasos y opciones. Trae
 // adentro el host y los APK de la app (los pone ahí empaquetar.sh, en adentro/).
@@ -112,7 +114,7 @@ func main() {
 	default:
 		ponerTitulo("CloudGaming: preparar esta PC")
 		titulo("CloudGaming: preparar esta PC para jugar desde el celu")
-		dice("Instalo lo que falte de Tailscale, Sunshine y CloudGaming Host.")
+		dice("Instalo lo que falte de Tailscale, Sunshine, CloudGaming Host y el stream para el navegador.")
 		dice("Los programas se bajan de internet: tarda unos minutos.")
 		if !*si && !preguntarSiNo("¿Seguimos?") {
 			salir(0)
@@ -123,7 +125,9 @@ func main() {
 	pasoSunshine()
 	pasoMando()
 	pasoCortafuegos()
+	pasoNavegador() // antes que el host, que lo abre
 	pasoHost()
+	pasoHTTPS()
 	os.RemoveAll(filepath.Join(tmp, "descargas"))
 
 	if *revisar {
@@ -159,6 +163,10 @@ func instrucciones() {
 	dice("   Para una tele con Android TV: cloudgaming-tv.apk en la misma dirección.")
 	dice("2. Abrí CloudGaming y entrá con la misma cuenta de Tailscale que usaste en esta PC.")
 	dice("   La app encuentra esta PC sola.")
+	dice("3. Para agregar juegos (de Steam o Epic): en el menú, «Jugar» → «Agregar un juego».")
+	mostrar("\n")
+	dice("Desde el navegador de otra PC o notebook (con Tailscale y tu misma cuenta):")
+	dice("   " + negrita(direccionSegura(programaTailscale())) + " → el mismo menú; elegís el juego y se abre ahí.")
 	mostrar("\n")
 	dice("Consejos:")
 	if reinicioPendiente {

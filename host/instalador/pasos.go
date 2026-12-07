@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -347,11 +348,12 @@ func pasoCortafuegos() {
 // ------------------------------------------------------------------ 3. CloudGaming Host
 
 func pasoHost() {
-	titulo("3. CloudGaming Host (el panel que usa la app)")
+	titulo("4. CloudGaming Host (el panel que usa la app)")
 	exe := filepath.Join(destino, "cloudgaming-host.exe")
 	alDia := hostAlDia(exe)
-	if alDia && tareaExiste() && hostResponde(time.Second) {
+	if alDia && tareaExisteNombre(tarea) && hostResponde(time.Second) {
 		ok("CloudGaming Host instalado y andando")
+		revisarNavegador()
 		return
 	}
 	if alDia {
@@ -377,7 +379,7 @@ func pasoHost() {
 			errorFatal("no puedo copiar la app a " + destino + ": " + err.Error())
 		}
 	}
-	crearTarea(exe)
+	crearTarea(tarea, "El panel de esta PC para la app CloudGaming.", exe, argumentosHost(), destino)
 	if codigo, salida := correr("schtasks", "/Run", "/TN", tarea); codigo != 0 {
 		errorFatal("no pude abrir CloudGaming Host: " + strings.TrimSpace(salida))
 	}
@@ -386,6 +388,20 @@ func pasoHost() {
 		errorFatal("CloudGaming Host no arrancó (mirá " + filepath.Join(datos, "host.log") + ")")
 	}
 	ok(fmt.Sprintf("CloudGaming Host instalado y andando (puerto %d)", puerto))
+	revisarNavegador()
+}
+
+// revisarNavegador: el host abre moonlight-web al arrancar.
+func revisarNavegador() {
+	if !existe(exeNavegador) {
+		return
+	}
+	if !navegadorResponde(30 * time.Second) {
+		anotarFinal(filepath.Join(datos, "host.log"), 20)
+		falta("el stream para el navegador no arrancó (mirá " + filepath.Join(datos, "host.log") + ")")
+		return
+	}
+	ok("el stream para el navegador está andando (el host lo empareja con Sunshine solo)")
 }
 
 func hostAlDia(exe string) bool {
@@ -423,20 +439,15 @@ func hostResponde(espera time.Duration) bool {
 	}
 }
 
-func tareaExiste() bool {
-	codigo, _ := correr("schtasks", "/Query", "/TN", tarea)
-	return codigo == 0
-}
-
 func cerrarHost() {
 	correr("schtasks", "/End", "/TN", tarea)
 	correr("taskkill", "/F", "/IM", "cloudgaming-host.exe")
 	time.Sleep(time.Second) // que Windows suelte el archivo
 }
 
-// crearTarea: el host arranca al iniciar sesión, con la cuenta de quien instala y sin
+// crearTarea: el programa arranca al iniciar sesión, con la cuenta de quien instala y sin
 // permisos de administrador; si se cae, Windows lo vuelve a abrir.
-func crearTarea(exe string) {
+func crearTarea(nombre, descripcion, exe, argumentos, carpeta string) {
 	yo, err := user.Current()
 	if err != nil {
 		errorFatal("no sé con qué cuenta de Windows estás: " + err.Error())
@@ -444,7 +455,7 @@ func crearTarea(exe string) {
 	xml := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>El panel de esta PC para la app CloudGaming.</Description>
+    <Description>%[3]s</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -473,18 +484,26 @@ func crearTarea(exe string) {
   <Actions Context="Usuario">
     <Exec>
       <Command>%[2]s</Command>
+      <Arguments>%[4]s</Arguments>
+      <WorkingDirectory>%[5]s</WorkingDirectory>
     </Exec>
   </Actions>
 </Task>
-`, yo.Uid, exe)
+`, yo.Uid, xmlTexto(exe), xmlTexto(descripcion), xmlTexto(argumentos), xmlTexto(carpeta))
 	archivo := filepath.Join(tmp, "tarea.xml")
 	if err := os.WriteFile(archivo, utf16ConBOM(xml), 0o600); err != nil {
 		errorFatal(err.Error())
 	}
 	defer os.Remove(archivo)
-	if codigo, salida := correr("schtasks", "/Create", "/TN", tarea, "/XML", archivo, "/F"); codigo != 0 {
-		errorFatal("no pude crear la tarea que abre el host al iniciar sesión: " + strings.TrimSpace(salida))
+	if codigo, salida := correr("schtasks", "/Create", "/TN", nombre, "/XML", archivo, "/F"); codigo != 0 {
+		errorFatal("no pude crear la tarea «" + nombre + "» que lo abre al iniciar sesión: " + strings.TrimSpace(salida))
 	}
+}
+
+func xmlTexto(texto string) string {
+	var b strings.Builder
+	xml.EscapeText(&b, []byte(texto))
+	return b.String()
 }
 
 // ------------------------------------------------------------------ desinstalar
@@ -493,11 +512,14 @@ func quitar() {
 	ponerTitulo("CloudGaming: quitar")
 	titulo("Quitar CloudGaming Host")
 	cerrarHost()
+	cerrarNavegador(exeNavegador)
 	correr("schtasks", "/Delete", "/TN", tarea, "/F")
+	correr("schtasks", "/Delete", "/TN", tareaNavegadorVieja, "/F")
 	correr("netsh", "advfirewall", "firewall", "delete", "rule", "name="+regla)
+	correr("netsh", "advfirewall", "firewall", "delete", "rule", "name="+reglaNavegador)
 	if err := os.RemoveAll(destino); err != nil {
 		errorFatal("no pude borrar " + destino + ": " + err.Error())
 	}
-	ok("CloudGaming Host quitado. Tailscale, Sunshine y ViGEmBus quedan instalados.")
+	ok("CloudGaming Host y el stream para el navegador quitados. Tailscale, Sunshine y ViGEmBus quedan instalados.")
 	dice("Tus datos (consumo, sesiones, acceso a Sunshine) siguen en " + datos + ": borralos a mano si querés.")
 }

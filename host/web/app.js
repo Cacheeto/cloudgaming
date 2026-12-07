@@ -104,6 +104,8 @@ function aplicarTema() {
   const h = tema.h ?? tonoSegunHora();
   document.documentElement.style.setProperty('--h', h);
   $('meta[name=theme-color]').content = hslAHex(h, 70, 9);
+  // Para que el stream en el navegador (navegador.js) use el mismo color.
+  try { localStorage.setItem('panel-tono', String(h)); } catch { /* sin almacenamiento */ }
 }
 
 // ------------------------------------------------------------------- estado
@@ -133,7 +135,7 @@ const RED_PROPIA = EN_APP && typeof window.CloudGaming.red === 'function';
 const sinRed = () => (RED_PROPIA ? window.CloudGaming.red() !== 'lista'
   : EN_APP && typeof window.CloudGaming.vpnActiva === 'function' && !window.CloudGaming.vpnActiva());
 const EN_ANDROID = /Android/i.test(navigator.userAgent);
-const VERSION_APP = '3.6';
+const VERSION_APP = '3.7';
 // El APK de la versión instalada: el del celu (64 bits) o el de la tele (32 bits, app 3.2+).
 const APK = EN_APP && typeof window.CloudGaming.apk === 'function' ? window.CloudGaming.apk() : 'cloudgaming.apk';
 // Desde la 3.3 la app baja la actualización por su propia red. Hasta la 3.2 la bajaba el
@@ -142,6 +144,10 @@ const SE_ACTUALIZA_SOLA = EN_APP && typeof window.CloudGaming.actualizar === 'fu
 // Desde la 3.4 la app busca sola las PC de la red (no trae una dirección fija) y se puede cambiar.
 const CAMBIA_DE_PC = EN_APP && typeof window.CloudGaming.cambiarPc === 'function';
 const PAQUETE_APP = 'ar.cloudgaming.app';
+// En la tele (el APK de 32 bits: Chromecast y parecidos) armar la música en vivo traba el
+// menú: ahí suena una versión grabada de la misma música (musica.ogg, la arma
+// host/grabar-musica.py), que reproduce Android y casi no usa el procesador.
+const MUSICA_GRABADA = APK.includes('-tv');
 
 // ----------------------------------------------------------------- formatos
 
@@ -193,6 +199,8 @@ const MENSAJES = {
   demasiados_intentos: 'Demasiados intentos: esperá un minuto',
   sesion: 'Tu sesión venció: entrá de nuevo',
   datos_invalidos: 'Algún dato no es válido',
+  juego_ya_esta: 'Ese juego ya está en «Jugar»',
+  juego_no_encontrado: 'No encontré ese juego en la PC',
 };
 
 function mensajeError(e) {
@@ -330,6 +338,10 @@ const Musica = {
   },
 
   sonar() {
+    if (MUSICA_GRABADA) {
+      this.sonarGrabada();
+      return;
+    }
     try {
       if (!this.c) {
         this.c = new (window.AudioContext || window.webkitAudioContext)();
@@ -367,6 +379,10 @@ const Musica = {
   },
 
   callar() {
+    if (MUSICA_GRABADA) {
+      this.callarGrabada();
+      return;
+    }
     if (!this.c || !this.sonando) return;
     this.sonando = false;
     clearTimeout(this.timer);
@@ -375,6 +391,41 @@ const Musica = {
     this.volumen.gain.setTargetAtTime(0, t, 0.25);
     // Pasado el fundido se suspende: no gasta batería mientras no suena.
     setTimeout(() => { if (!this.sonando) this.c.suspend(); }, 1500);
+  },
+
+  // La grabada: un <audio> en bucle, con fundidos al entrar y al salir.
+  sonarGrabada() {
+    if (!this.audio) {
+      this.audio = new Audio('musica.ogg');
+      this.audio.loop = true;
+      this.audio.volume = 0;
+    }
+    this.sonando = true;
+    this.audio.play().then(() => {
+      if (this.sonando) this.fundir(this.nivel());
+    }, () => { this.sonando = false; /* todavía sin permiso: se reintenta al tocar */ });
+  },
+
+  callarGrabada() {
+    if (!this.audio || !this.sonando) return;
+    this.sonando = false;
+    this.fundir(0, () => { if (!this.sonando) this.audio.pause(); });
+  },
+
+  fundir(objetivo, alTerminar) {
+    clearInterval(this.fundido);
+    const a = this.audio;
+    const paso = objetivo > a.volume ? 0.025 : -0.05;
+    this.fundido = setInterval(() => {
+      const v = a.volume + paso;
+      if (paso > 0 ? v >= objetivo : v <= objetivo) {
+        a.volume = objetivo;
+        clearInterval(this.fundido);
+        alTerminar?.();
+      } else {
+        a.volume = v;
+      }
+    }, 50);
   },
 };
 
@@ -520,8 +571,8 @@ const esWow = nombre => /wow|warcraft/i.test(nombre);
 
 function iconoApp(nombre) {
   if (esWow(nombre)) return 'espada';
-  if (/steam/i.test(nombre)) return 'mando';
-  return 'tele';
+  if (/desktop|escritorio/i.test(nombre)) return 'tele';
+  return 'mando';
 }
 
 function itemsJugar() {
@@ -545,7 +596,76 @@ function itemsJugar() {
   return [
     ...recientes.map((r, i) => item(r.app, r.cuando, i === 0 ? 'Recientes' : null)),
     ...actuales.map((a, i) => item(a, null, i === 0 ? 'Actuales' : null)),
+    {
+      id: 'agregar-juego', icono: 'mas', titulo: 'Agregar un juego', grupo: 'Lista',
+      sub: 'De Steam, Lutris y otros instalados en la PC', accion: hojaAgregarJuego,
+    },
   ];
+}
+
+// --------------------------------------------------- agregar y quitar juegos
+// La PC busca los juegos instalados (host/juegos.go) y suma a Sunshine el que se elija:
+// queda en «Jugar» y se abre directo, sin Big Picture ni el launcher a la vista.
+
+async function hojaAgregarJuego() {
+  abrirHoja('Agregar un juego', [parrafo('Buscando los juegos instalados en la PC…'), opcion('Volver', 'cerrar', cerrarHoja)]);
+  let juegos;
+  try {
+    ({ juegos } = await api('juegos'));
+  } catch (e) {
+    abrirHoja('Agregar un juego', [parrafo(mensajeError(e)), opcion('Volver', 'cerrar', cerrarHoja)]);
+    return;
+  }
+  const contenido = [parrafo('Elegí uno y queda en ', ['«Jugar»'], ': se abre directo, sin Big Picture ni el launcher.')];
+  if (!juegos.length) contenido.push(parrafo('No encontré juegos de Steam, Lutris, Faugus ni Epic en esta PC.'));
+  let origen = null;
+  for (const j of juegos) {
+    if (j.origen !== origen) contenido.push(seccion(origen = j.origen));
+    const sub = !j.en_lista ? 'Tocá para agregarlo'
+      : j.en_lista === j.nombre ? 'Ya está en «Jugar»' : `Ya está en «Jugar» como ${j.en_lista}`;
+    contenido.push(opcion(j.nombre, j.en_lista ? 'mando' : 'mas', () => agregarJuego(j), { sub, activa: !!j.en_lista }));
+  }
+  contenido.push(seccion('Lista'));
+  contenido.push(opcion('Quitar un juego de «Jugar»', 'borrar', hojaQuitarJuego, { sub: 'No lo desinstala: solo lo saca de la lista' }));
+  contenido.push(opcion('Volver', 'cerrar', cerrarHoja));
+  abrirHoja('Agregar un juego', contenido);
+}
+
+async function agregarJuego(j) {
+  if (j.en_lista) {
+    avisar(`${j.nombre} ya está en «Jugar»`);
+    return;
+  }
+  try {
+    const { nombre } = await api('juegos/agregar', { id: j.id });
+    cerrarHoja();
+    avisar(`${nombre} quedó en «Jugar»`);
+    await actualizar();
+  } catch (e) {
+    avisar(mensajeError(e), true);
+  }
+}
+
+function hojaQuitarJuego() {
+  const apps = S.estado?.moonlight?.apps || [];
+  abrirHoja('Quitar un juego', [
+    parrafo('Se saca de ', ['«Jugar»'], '. El juego sigue instalado en la PC y lo podés volver a agregar cuando quieras.'),
+    ...apps.map(nombre => opcion(nombre, iconoApp(nombre), () => confirmar(
+      'Quitar de «Jugar»', `${nombre} deja de aparecer en la lista. No se desinstala.`, 'Quitar', 'borrar',
+      () => quitarJuego(nombre),
+    ))),
+    opcion('Volver', 'cerrar', hojaAgregarJuego),
+  ]);
+}
+
+async function quitarJuego(nombre) {
+  try {
+    await api('juegos/quitar', { nombre });
+    avisar(`${nombre} salió de «Jugar»`);
+    await actualizar();
+  } catch (e) {
+    avisar(mensajeError(e), true);
+  }
 }
 
 function itemsEstado() {
@@ -675,7 +795,8 @@ function itemsAjustes() {
     { id: 'sonido', icono: 'sonido', titulo: 'Sonidos y vibración', sub: S.prefs.sonido ? 'Activados' : 'Desactivados', accion: () => alternar('sonido') },
     {
       id: 'musica', icono: 'musica', titulo: 'Música de fondo', accion: hojaMusica,
-      sub: S.prefs.musica === 'no' ? 'Apagada' : `${NOMBRES_MUSICA[S.prefs.musica]} · ambiental, nunca suena igual`,
+      sub: S.prefs.musica === 'no' ? 'Apagada'
+        : `${NOMBRES_MUSICA[S.prefs.musica]} · ${MUSICA_GRABADA ? 'ambiental, versión liviana' : 'ambiental, nunca suena igual'}`,
     },
     EN_APP
       ? {
@@ -698,7 +819,8 @@ function itemsAjustes() {
 }
 
 // ------------------------------------------------------- ajustes del stream
-// Los guarda la app en el celu (son los ajustes de Moonlight, manejados desde acá).
+// En la app los guarda la app (son los ajustes de Moonlight, manejados desde acá). En el
+// navegador son los de moonlight-web-stream, en este mismo navegador (ver más abajo).
 
 const CODECS = {
   auto: ['Automático', 'La app elige · recomendado'],
@@ -731,6 +853,7 @@ const gbHora = kbps => `${NF1.format(kbps * 3600 / 8 / 1e6)} GB`; // kbit/s → 
 const textoRes = res => res.replace('x', ' × ');
 
 function itemsStream() {
+  if (EN_NAVEGADOR()) return itemsStreamWeb();
   const a = STREAM_PROPIO ? leerStream() : null;
   if (!a) return [];
   const bitrate = a.bitrate || a.bitrateAuto;
@@ -776,6 +899,7 @@ function itemsStream() {
 }
 
 function guardarStream(clave, valor) {
+  if (EN_NAVEGADOR()) return guardarStreamWeb(clave, valor);
   if (!window.CloudGaming.guardarAjuste(clave, String(valor))) {
     avisar('No se pudo guardar', true);
     return false;
@@ -1426,7 +1550,131 @@ function jugar(app) {
     location.href = `intent://jugar?${consulta}#Intent;scheme=cloudgaming;package=${PAQUETE_APP};S.browser_fallback_url=${respaldo};end`;
     return;
   }
+  if (EN_NAVEGADOR()) {
+    jugarEnNavegador(app);
+    return;
+  }
   avisar('Para jugar, abrí este menú en el celu', true);
+}
+
+// ------------------------------------------------------ jugar en el navegador
+// Si la PC tiene moonlight-web-stream (un cliente de Moonlight que pasa el stream al
+// navegador), el host lo atiende en /navegador/ con la misma entrada que este menú (ver
+// host/navegador.go). Este menú hace de su inicio: busca la PC y el juego en su API y
+// abre directo su página del stream. Al terminar, esa página vuelve a su inicio, que el
+// host manda de vuelta acá.
+
+const EN_NAVEGADOR = () => !EN_APP && !!S.estado?.navegador;
+
+async function apiNavegador(ruta) {
+  const r = await fetch(`navegador/api/${ruta}`, { cache: 'no-store' });
+  if (!r.ok) throw new Error(`navegador_${r.status}`);
+  // Algunas respuestas llegan en partes, un JSON por línea: alcanza con el primero.
+  const texto = await r.text();
+  return JSON.parse(texto.split('\n').find(linea => linea.trim()));
+}
+
+async function jugarEnNavegador(app) {
+  avisar(`Abriendo ${app}…`);
+  try {
+    const { hosts } = await apiNavegador('hosts');
+    const pc = hosts.find(h => h.paired === 'Paired');
+    if (!pc) throw new Error('sin_pc');
+    const { apps } = await apiNavegador(`apps?host_id=${pc.host_id}`);
+    const juego = apps.find(a => a.title === app);
+    if (!juego) throw new Error('sin_juego');
+    const ajustes = leerAjustesWeb();
+    // Primera vez: a pantalla completa al tocar la imagen (el navegador no deja antes).
+    if (!('enterFullscreenOnStreamStart' in ajustes)) guardarAjustesWeb({ ...ajustes, enterFullscreenOnStreamStart: true });
+    Musica.alJugar();
+    // «juego» es nuestro: lo muestra el encabezado de la barra (navegador.js).
+    location.href = `navegador/stream.html?hostId=${pc.host_id}&appId=${juego.app_id}&juego=${encodeURIComponent(app)}`;
+  } catch (e) {
+    console.warn('jugar en el navegador:', e);
+    avisar(e.message === 'sin_pc' ? 'El stream del navegador no está emparejado con Sunshine'
+      : e.message === 'sin_juego' ? `No encuentro ${app} en la PC` : 'No se pudo abrir el juego en el navegador', true);
+  }
+}
+
+// Sus ajustes: los guarda su página en este navegador (localStorage «mlSettings», mismo
+// origen que el menú) y los mezcla con los suyos por defecto.
+const AJUSTES_WEB = 'mlSettings';
+const WEB_DEFECTO = { bitrate: 10000, fps: 60, videoSize: 'custom', videoSizeCustom: { width: 1920, height: 1080 }, videoCodec: 'h264' };
+const RES_WEB = [
+  ['720p', '1280 × 720', 'HD · la más liviana'],
+  ['1080p', '1920 × 1080', 'Full HD · recomendada'],
+  ['1440p', '2560 × 1440', '2K'],
+  ['native', 'La de esta pantalla', 'La más nítida, pide más calidad de video'],
+];
+const CODECS_WEB = [
+  ['h264', 'H.264', 'El más compatible · recomendado'],
+  ['h265', 'HEVC (H.265)', 'Mejor imagen, si el navegador lo soporta'],
+  ['av1', 'AV1', 'Experimental'],
+  ['auto', 'Automático', 'Experimental'],
+];
+
+function leerAjustesWeb() {
+  try {
+    return JSON.parse(localStorage.getItem(AJUSTES_WEB) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+function guardarAjustesWeb(ajustes) {
+  try {
+    localStorage.setItem(AJUSTES_WEB, JSON.stringify(ajustes));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function guardarStreamWeb(clave, valor) {
+  const ajustes = leerAjustesWeb();
+  ajustes[clave] = ['bitrate', 'fps'].includes(clave) ? Number(valor) : valor;
+  if (!guardarAjustesWeb(ajustes)) {
+    avisar('No se pudo guardar', true);
+    return false;
+  }
+  render();
+  return true;
+}
+
+function textoResWeb(a) {
+  if (a.videoSize === 'custom') return `${a.videoSizeCustom.width} × ${a.videoSizeCustom.height}`;
+  return RES_WEB.find(r => r[0] === a.videoSize)?.[1] || a.videoSize;
+}
+
+function itemsStreamWeb() {
+  const a = { ...WEB_DEFECTO, ...leerAjustesWeb() };
+  return [
+    {
+      id: 's-res', icono: 'tele', titulo: 'Resolución', grupo: 'Stream en el navegador', sub: textoResWeb(a),
+      accion: () => hojaElegir('Resolución', 'videoSize', 'tele', RES_WEB, a.videoSize,
+        parrafo('Más resolución se ve mejor pero pide más ', ['calidad de video'], '.')),
+    },
+    {
+      id: 's-fps', icono: 'pulso', titulo: 'Cuadros por segundo', sub: `${a.fps} fps`,
+      accion: () => hojaElegir('Cuadros por segundo', 'fps', 'pulso',
+        [[30, '30 fps', 'Más liviano'], [60, '60 fps', 'Recomendado'], [120, '120 fps', 'Más fluido, pide más calidad de video']], a.fps),
+    },
+    {
+      id: 's-bitrate', icono: 'senal', titulo: 'Calidad de video', sub: `${mbps(a.bitrate)} · ≈ ${gbHora(a.bitrate)} por hora`,
+      accion: () => hojaElegir('Calidad de video', 'bitrate', 'senal',
+        [5, 10, 15, 20, 30, 40, 60].map(m => [m * 1000, `${m} Mbps`, `≈ ${gbHora(m * 1000)} por hora`]), a.bitrate,
+        parrafo('Más Mbps = imagen más limpia, pero ', ['gasta más datos'], ' fuera de casa y necesita mejor señal.')),
+    },
+    {
+      id: 's-codec', icono: 'chip', titulo: 'Códec de video', sub: (CODECS_WEB.find(c => c[0] === a.videoCodec) || [, a.videoCodec])[1],
+      accion: () => hojaElegir('Códec de video', 'videoCodec', 'chip', CODECS_WEB, a.videoCodec),
+    },
+    {
+      id: 's-completa', icono: 'expandir', titulo: 'Pantalla completa al jugar',
+      sub: a.enterFullscreenOnStreamStart === false ? 'Desactivada' : 'Activada · al tocar la imagen por primera vez',
+      accion: () => { if (guardarStreamWeb('enterFullscreenOnStreamStart', a.enterFullscreenOnStreamStart === false)) sonar('ok'); },
+    },
+  ];
 }
 
 const probarAviso = () => hacer('probar_aviso', 'Aviso enviado a la pantalla de la PC');
@@ -1774,7 +2022,9 @@ function hojaMusica() {
     render();
   }, { activa: S.prefs.musica === nivel }));
   abrirHoja('Música de fondo', [
-    parrafo('Música ambiental propia que se arma en vivo: ', ['nunca suena igual'], '. Se calla sola cuando empieza un juego.'),
+    MUSICA_GRABADA
+      ? parrafo('Música ambiental propia, en una ', ['versión grabada'], ' para que el menú ande liviano en la tele. Se calla sola cuando empieza un juego.')
+      : parrafo('Música ambiental propia que se arma en vivo: ', ['nunca suena igual'], '. Se calla sola cuando empieza un juego.'),
     ...botones,
     opcion('Listo', 'cerrar', cerrarHoja),
   ]);

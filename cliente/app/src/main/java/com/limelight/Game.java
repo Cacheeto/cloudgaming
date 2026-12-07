@@ -120,6 +120,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private NvConnection conn;
     private SpinnerDialog spinner;
+    // CloudGaming: the loading screen over the stream while the PC opens a game
+    private ar.cloudgaming.app.Cargando cargando;
     private boolean displayedFailureDialog = false;
     private boolean connecting = false;
     private boolean connected = false;
@@ -312,6 +314,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         appName = Game.this.getIntent().getStringExtra(EXTRA_APP_NAME);
         pcName = Game.this.getIntent().getStringExtra(EXTRA_PC_NAME);
+
+        // CloudGaming: games (not the desktop) start behind a loading screen
+        cargando = ar.cloudgaming.app.Cargando.mostrarSiEsJuego(this, appName);
 
         String host = Game.this.getIntent().getStringExtra(EXTRA_HOST);
         int port = Game.this.getIntent().getIntExtra(EXTRA_PORT, NvHTTP.DEFAULT_HTTP_PORT);
@@ -1068,6 +1073,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     protected void onDestroy() {
         super.onDestroy();
 
+        if (cargando != null) {
+            cargando.terminar();
+        }
+
         if (controllerHandler != null) {
             controllerHandler.destroy();
         }
@@ -1361,6 +1370,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
+        }
+
+        // CloudGaming: while the loading screen is up, the first button (not Back, which
+        // opens the in-game menu) just takes it away
+        if (cargando != null && cargando.visible() && event.getKeyCode() != KeyEvent.KEYCODE_BACK) {
+            cargando.ocultar();
+            return true;
         }
 
         // Handle a synthetic back button event that some Android OS versions
@@ -2470,6 +2486,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 connected = true;
                 connecting = false;
                 updatePipAutoEnter();
+
+                if (cargando != null) {
+                    cargando.conectado();
+                }
 
                 // Hide the mouse cursor now after a short delay.
                 // Doing it before dismissing the spinner seems to be undone

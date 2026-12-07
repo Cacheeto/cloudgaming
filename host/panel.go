@@ -21,7 +21,7 @@ var tipos = map[string]string{
 	".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
 	".js": "text/javascript; charset=utf-8", ".json": "application/json",
 	".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json",
-	".apk": "application/vnd.android.package-archive",
+	".apk": "application/vnd.android.package-archive", ".ogg": "audio/ogg",
 }
 
 const csp = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
@@ -31,6 +31,7 @@ const csp = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-
 type Panel struct {
 	web       fs.FS
 	descargas string
+	navegador *Navegador // nil = sin juego en el navegador
 }
 
 func seguridad(w http.ResponseWriter) {
@@ -59,7 +60,7 @@ func errorJSON(w http.ResponseWriter, codigo int, mensaje string) {
 }
 
 // estatico sirve un archivo de la página.
-func (p *Panel) estatico(w http.ResponseWriter, ruta string) {
+func (p *Panel) estatico(w http.ResponseWriter, r *http.Request, ruta string) {
 	nombre := strings.TrimLeft(ruta, "/")
 	if nombre == "" {
 		nombre = "index.html"
@@ -70,7 +71,7 @@ func (p *Panel) estatico(w http.ResponseWriter, ruta string) {
 		return
 	}
 	if dir, archivo := path.Split(nombre); dir == "descargas/" {
-		p.apk(w, archivo)
+		p.apk(w, r, archivo)
 		return
 	}
 	cuerpo, err := fs.ReadFile(p.web, nombre)
@@ -78,10 +79,11 @@ func (p *Panel) estatico(w http.ResponseWriter, ruta string) {
 		errorJSON(w, 404, "no_existe")
 		return
 	}
-	enviar(w, nombre, cuerpo)
+	enviar(w, r, nombre, cuerpo)
 }
 
-func enviar(w http.ResponseWriter, nombre string, cuerpo []byte) {
+// enviar responde también pedidos por partes (Range): el audio del menú los usa.
+func enviar(w http.ResponseWriter, r *http.Request, nombre string, cuerpo []byte) {
 	tipo, ok := tipos[path.Ext(nombre)]
 	if !ok {
 		tipo = "application/octet-stream"
@@ -89,12 +91,11 @@ func enviar(w http.ResponseWriter, nombre string, cuerpo []byte) {
 	w.Header().Set("Content-Type", tipo)
 	w.Header().Set("Cache-Control", "no-cache")
 	seguridad(w)
-	w.Header().Set("Content-Length", strconv.Itoa(len(cuerpo)))
-	w.Write(cuerpo)
+	http.ServeContent(w, r, nombre, time.Time{}, bytes.NewReader(cuerpo))
 }
 
 // apk sirve uno de los APK de la app (de la carpeta de descargas, fuera de la página).
-func (p *Panel) apk(w http.ResponseWriter, nombre string) {
+func (p *Panel) apk(w http.ResponseWriter, r *http.Request, nombre string) {
 	if path.Ext(nombre) != ".apk" || strings.ContainsAny(nombre, `/\`) || p.descargas == "" {
 		errorJSON(w, 404, "no_existe")
 		return
@@ -104,7 +105,7 @@ func (p *Panel) apk(w http.ResponseWriter, nombre string) {
 		errorJSON(w, 404, "no_existe")
 		return
 	}
-	enviar(w, nombre, cuerpo)
+	enviar(w, r, nombre, cuerpo)
 }
 
 func esAPK(ruta string) bool {
@@ -131,11 +132,15 @@ func (p *Panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("desde %v: %s %s → %s", ip, r.Method, ruta, resultado)
 		if apk {
-			p.estatico(w, ruta)
+			p.estatico(w, r, ruta)
 			return
 		}
 		w.Header().Set("Connection", "close")
 		errorJSON(w, 403, "prohibido")
+		return
+	}
+	if p.navegador != nil && esDelNavegador(ruta) {
+		p.navegador.atender(w, r, ip)
 		return
 	}
 	if !strings.HasPrefix(ruta, "/api/") {
@@ -144,7 +149,7 @@ func (p *Panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			errorJSON(w, 405, "metodo")
 			return
 		}
-		p.estatico(w, ruta)
+		p.estatico(w, r, ruta)
 		return
 	}
 	if r.Method != "GET" && r.Method != "POST" {
@@ -180,12 +185,30 @@ func (p *Panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// deMiCuenta: la conexión viene directo de un equipo de la cuenta dueña de la PC (ver Cuenta).
+// deMiCuenta: la conexión viene de un equipo de la cuenta dueña de la PC (ver Cuenta).
 //
-// Lo que llega por tailscale serve o desde la propia PC (127.0.0.1) sigue con usuario y
-// contraseña: ahí la IP de origen no dice de qué equipo viene.
+// Por tailscale serve (el menú con HTTPS, el que usa el navegador) la conexión llega
+// desde 127.0.0.1, pero serve anota en X-Forwarded-For la IP de Tailscale del equipo y
+// en Tailscale-User-Login su cuenta, pisando lo que mande el navegador (verificado con
+// tailscale 1.106). Por Funnel (desde internet) no hay cuenta y la IP no es de la red.
+// Un programa de la propia PC podría inventar esos encabezados, pero ese ya puede leer
+// el acceso a Sunshine guardado. Lo demás desde 127.0.0.1 sigue con usuario y contraseña.
 func deMiCuenta(r *http.Request, ip netip.Addr) bool {
-	return !ip.IsLoopback() && hostPropio(r.Host) && cuenta.esMio(ip.String())
+	if !hostPropio(r.Host) {
+		return false
+	}
+	if ip.IsLoopback() {
+		if r.Header.Get("Tailscale-User-Login") == "" {
+			return false
+		}
+		reenviados := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+		equipo, err := netip.ParseAddr(strings.TrimSpace(reenviados[len(reenviados)-1]))
+		if err != nil || equipo.IsLoopback() || !dentroDe(equipo, redesPermitidas) {
+			return false
+		}
+		ip = equipo
+	}
+	return cuenta.esMio(ip.String())
 }
 
 func token(r *http.Request) string {
@@ -262,6 +285,30 @@ func (p *Panel) api(w http.ResponseWriter, r *http.Request, ip netip.Addr, metod
 			return err
 		}
 		responder(w, 200, map[string]bool{"ok": estadoOk(dato)})
+	case "GET app":
+		// Para la pantalla de carga de la app: ¿ya abrió el juego?
+		responder(w, 200, estadoDeLaApp(r.URL.Query().Get("nombre")))
+	case "GET juegos":
+		responder(w, 200, map[string]any{"juegos": juegosInstalados()})
+	case "POST juegos/agregar":
+		id, err := texto(cuerpo["id"])
+		if err != nil {
+			return err
+		}
+		nombre, err := agregarJuego(id)
+		if err != nil {
+			return err
+		}
+		responder(w, 200, map[string]any{"ok": true, "nombre": nombre})
+	case "POST juegos/quitar":
+		nombre, err := texto(cuerpo["nombre"])
+		if err != nil {
+			return err
+		}
+		if err := quitarJuego(nombre); err != nil {
+			return err
+		}
+		responder(w, 200, map[string]bool{"ok": true})
 	case "GET registros":
 		responder(w, 200, map[string]any{"lineas": registrosSunshine(120)})
 	case "POST datos/config":
@@ -315,6 +362,9 @@ func login(w http.ResponseWriter, ip string, cuerpo map[string]any) error {
 	return nil
 }
 
+// navegador: se puede jugar desde el navegador (lo pone main).
+var navegador bool
+
 func estado() map[string]any {
 	info := leerInfoServidor()
 	ocupado := info != nil && info.ocupado
@@ -337,6 +387,7 @@ func estado() map[string]any {
 		"pc":        medidor.medir(),
 		"datos":     contador.resumen(),
 		"ip_casa":   ipCasa(),
+		"navegador": navegador,
 	}
 }
 

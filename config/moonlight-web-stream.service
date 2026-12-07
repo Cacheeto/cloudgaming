@@ -1,0 +1,16 @@
+# CloudGaming en el navegador: moonlight-web-stream (MrCreativ3001/moonlight-web-stream).
+# Hace de cliente de Moonlight al lado de Sunshine y pasa el stream al navegador por WebRTC.
+# Escucha solo en 127.0.0.1:8080; desde afuera se entra por `tailscale serve` (HTTPS).
+# Instalar: copiar a ~/.config/systemd/user/ y `systemctl --user enable --now moonlight-web-stream`.
+[Unit]
+Description=CloudGaming en el navegador (moonlight-web-stream)
+After=network-online.target app-dev.lizardbyte.app.Sunshine.service
+
+[Service]
+WorkingDirectory=%h/.local/share/moonlight-web-stream
+ExecStart=%h/.local/share/moonlight-web-stream/web-server run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

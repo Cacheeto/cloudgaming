@@ -6,7 +6,7 @@ PartOf=graphical-session.target
 [Service]
 # La página sale de host/web (no la embebida): así un cambio en app.js se ve sin recompilar.
 # %h es tu carpeta personal: cambiá %h/cloudgaming por la carpeta de este repo.
-ExecStart=%h/cloudgaming/host/dist/cloudgaming-host-linux-amd64 -web %h/cloudgaming/host/web
+ExecStart=%h/cloudgaming/host/dist/cloudgaming-host-linux-amd64 -web %h/cloudgaming/host/web -navegador http://127.0.0.1:8080
 Restart=on-failure
 RestartSec=5
 Nice=10

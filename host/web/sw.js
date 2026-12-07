@@ -3,7 +3,7 @@
    si la PC no responde, así la app abre igual y avisa que no hay conexión.
    La API nunca se guarda. */
 
-const CACHE = 'panel-v3';
+const CACHE = 'panel-v4';
 const BASE = ['./', 'index.html', 'estilo.css', 'app.js', 'musica.js', 'manifest.json', 'icono.svg', 'icono-192.png', 'icono-512.png'];
 
 self.addEventListener('install', e => {
@@ -21,6 +21,9 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/api/')) return;
+  // El stream del navegador (otra página, la de moonlight-web-stream) y la música
+  // grabada (se pide por partes, y esas no se pueden guardar) van siempre a la PC.
+  if (url.pathname.startsWith('/navegador/') || url.pathname.endsWith('.ogg') || e.request.headers.has('range')) return;
   e.respondWith(
     fetch(e.request)
       .then(r => {

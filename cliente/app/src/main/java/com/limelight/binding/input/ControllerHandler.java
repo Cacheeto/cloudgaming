@@ -2804,7 +2804,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     // CloudGaming: holding Guide (a real one, or Start+Select which becomes Guide on pads
     // without it) or Start+Select opens the in-game menu after GAME_MENU_HOLD_MS.
-    private void watchGameMenuCombo(final InputDeviceContext context) {
+    private void watchGameMenuCombo(final GenericControllerContext context) {
         final int startSelect = ControllerPacket.PLAY_FLAG | ControllerPacket.BACK_FLAG;
         boolean held = (context.inputMap & ControllerPacket.SPECIAL_BUTTON_FLAG) != 0 ||
                 (context.inputMap & startSelect) == startSelect;
@@ -2820,7 +2820,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
                     // Let go of everything on the PC: the menu takes the input from here
                     context.inputMap = 0;
-                    context.emulatingButtonFlags = 0;
+                    if (context instanceof InputDeviceContext) {
+                        ((InputDeviceContext) context).emulatingButtonFlags = 0;
+                    }
                     sendControllerInputPacket(context);
                     gestures.showGameMenu();
                 }
@@ -2887,6 +2889,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
         context.inputMap = buttonFlags;
 
+        // CloudGaming: pads run by Moonlight's own USB driver (Xbox ones the system can't
+        // read) report here, not through handleButtonDown/Up: watch the menu combo too.
+        watchGameMenuCombo(context);
         sendControllerInputPacket(context);
     }
 
@@ -2927,6 +2932,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public short controllerNumber;
 
         public int inputMap = 0;
+        // CloudGaming: pending "open the in-game menu" while Guide (or Start+Select) is held.
+        // Here and not in InputDeviceContext: pads run by our own USB driver need it too.
+        public Runnable gameMenuRunnable;
         public byte leftTrigger = 0x00;
         public byte rightTrigger = 0x00;
         public short rightStickX = 0x0000;
@@ -3056,9 +3064,6 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public long lastRbUpTime = 0;
 
         public long startDownTime = 0;
-
-        // CloudGaming: pending "open the in-game menu" while Guide is held
-        public Runnable gameMenuRunnable;
 
         public final Runnable batteryStateUpdateRunnable = new Runnable() {
             @Override

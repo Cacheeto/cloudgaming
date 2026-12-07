@@ -5,7 +5,8 @@
    nunca suena igual, y no hay archivos de audio que bajar.
 
    motorMusica(contexto, salida) sirve tanto para el menú (AudioContext) como para
-   armar una muestra en un archivo (OfflineAudioContext). */
+   grabarla en un archivo (OfflineAudioContext): la versión grabada, musica.ogg, es la
+   que suena en la tele (la arma host/grabar-musica.py). */
 
 const MUSICA = {
   // Notas MIDI (60 = Do central). Re maj9 → Si m11 → Sol maj7(#11) → La sus2.
@@ -17,8 +18,9 @@ const MUSICA = {
   ],
   // Re pentatónica (Re Mi Fa# La Si) en el registro de arriba, para las campanitas.
   escala: [74, 76, 78, 81, 83, 86, 88, 90, 93],
-  duracion: 9.6, // segundos de cada acorde
-  pulso: 0.6,    // grilla de las campanitas
+  duracion: 9.6,      // segundos de cada acorde
+  pulso: 0.6,         // grilla de las campanitas
+  respiracion: 0.04,  // Hz del filtro que abre y cierra el colchón
 };
 
 function motorMusica(c, salida) {
@@ -61,7 +63,7 @@ function motorMusica(c, salida) {
   filtro.frequency.value = 1000;
   filtro.Q.value = 0.6;
   const respiracion = c.createOscillator();
-  respiracion.frequency.value = 0.04;
+  respiracion.frequency.value = MUSICA.respiracion;
   const profundidad = c.createGain();
   profundidad.gain.value = 450;
   respiracion.connect(profundidad).connect(filtro.frequency);

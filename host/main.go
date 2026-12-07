@@ -3,7 +3,9 @@
 //   - Sunshine, el que manda la imagen, por su API en https://127.0.0.1:47990;
 //   - Tailscale, la red: para reconocer los equipos de la misma cuenta y para medir
 //     cuántos datos usa el stream cuando el celu está fuera de casa;
-//   - WoW y Battle.net, si están instalados.
+//   - WoW y Battle.net, si están instalados;
+//   - moonlight-web-stream, si está, para jugar desde el navegador (ver navegador.go);
+//   - Steam, Lutris, Faugus y Epic, para sumar juegos a la lista (ver juegos.go).
 //
 // Solo atiende conexiones desde la propia PC y desde la red de Tailscale (y, desde la
 // red de casa, la descarga de la app). Anda en Linux y en Windows: lo que cambia entre
@@ -29,7 +31,7 @@ import (
 	"time"
 )
 
-const version = "1.1"
+const version = "1.4"
 
 //go:embed web/*.*
 var webAdentro embed.FS
@@ -40,6 +42,7 @@ var (
 	dirDescargas = flag.String("descargas", "", "carpeta con los APK de la app (por defecto, «descargas» dentro de -web o junto al programa)")
 	verVersion   = flag.Bool("version", false, "mostrar la versión y salir")
 	guardarSun   = flag.Bool("guardar-sunshine", false, "leer usuario y contraseña de Sunshine (una línea cada uno), probarlos y guardarlos; para el instalador")
+	cerrarUno    = flag.String("cerrar-juego", "", "cerrar un juego («steam:<número>» o «prefijo:<carpeta>») y salir; lo usan las apps de Sunshine agregadas desde el menú")
 )
 
 // Lo que el resto del programa comparte, como en el panel en Python.
@@ -57,6 +60,10 @@ func main() {
 	flag.Parse()
 	if *verVersion {
 		fmt.Println("CloudGaming Host", version)
+		return
+	}
+	if *cerrarUno != "" {
+		cerrarJuego(*cerrarUno) // nunca falla: si no, Sunshine no abriría el stream
 		return
 	}
 	lugar = lugaresDelSistema()
@@ -77,6 +84,8 @@ func main() {
 	cuenta = &Cuenta{cache: map[string]respuestaCuenta{}}
 	recientes = nuevosRecientes()
 	medidor = &MedidorPC{}
+	juegoEnNavegador := nuevoNavegador()
+	navegador = juegoEnNavegador != nil
 
 	señales := make(chan os.Signal, 1)
 	signal.Notify(señales, os.Interrupt, syscall.SIGTERM)
@@ -90,7 +99,7 @@ func main() {
 
 	servidor := &http.Server{
 		Addr:              fmt.Sprintf(":%d", *puerto),
-		Handler:           &Panel{web: web, descargas: descargas},
+		Handler:           &Panel{web: web, descargas: descargas, navegador: juegoEnNavegador},
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	log.Printf("CloudGaming Host %s en el puerto %d", version, *puerto)

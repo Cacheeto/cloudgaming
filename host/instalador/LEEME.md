@@ -1,9 +1,13 @@
 # Instalador de CloudGaming para Windows
 
 `instalar-cloudgaming.exe` deja una PC con Windows lista para jugar desde el celu con la app
-CloudGaming. Es un solo archivo: trae adentro el panel de la PC (CloudGaming Host) y los APK de
-la app, y baja de internet lo demás. Es el equivalente de `host/linux/instalar.sh`, con los
-mismos pasos y las mismas opciones.
+CloudGaming, y también desde el navegador de otra PC. Es un solo archivo: trae adentro el panel
+de la PC (CloudGaming Host) y los APK de la app, y baja de internet lo demás. Es el equivalente
+de `host/linux/instalar.sh` (que todavía no instala lo del navegador).
+
+Desde el host 1.4 queda igual que en la PC con Bazzite: el menú agrega juegos de Steam y Epic
+(«Jugar» → «Agregar un juego»), la app muestra una pantalla de carga hasta que el juego abre su
+ventana, «Terminar sesión» cierra el juego, y se juega desde el navegador con el mismo menú.
 
 ---
 
@@ -37,7 +41,9 @@ el instalador trae una versión nueva.
 | 2. Sunshine | Que esté instalado, que su servicio arranque con Windows y que el panel tenga usuario y contraseña de Sunshine | Baja el MSI de la última versión publicada en GitHub (`SunshineStream/Sunshine`). Si Sunshine ya tenía usuario, los pide (hasta 3 intentos, la contraseña no se ve); si no, crea el usuario «cloudgaming» con una contraseña al azar |
 | Mando virtual | Que exista el driver ViGEmBus | Baja ViGEmBus 1.22, comprueba su huella SHA-256 y lo instala; reinicia Sunshine para que lo vea |
 | Cortafuegos | Que exista la regla «CloudGaming Host» | La crea: deja entrar al panel (TCP 47777) en todas las redes; el filtro fino lo hace el propio panel |
-| 3. CloudGaming Host | Que el panel instalado sea igual al que trae el instalador, que esté la tarea programada y que el panel conteste | Cierra el panel viejo, copia el nuevo y los APK, crea la tarea programada, lo abre y espera a que conteste en `/api/hola` |
+| 3. Navegador | Que esté moonlight-web-stream 3.0.2 (`version.txt`), que su configuración sea la que trae el instalador y la regla «CloudGaming Navegador» | Cierra el panel y moonlight-web, baja el zip de GitHub, comprueba su huella SHA-256, lo descomprime, escribe su configuración y crea la regla (UDP 40000-40100, solo desde la red de Tailscale). No lo abre: lo abre el panel |
+| 4. CloudGaming Host | Que el panel instalado sea igual al que trae el instalador, que esté la tarea programada y que el panel conteste; después, que moonlight-web conteste | Cierra el panel viejo, copia el nuevo y los APK, crea la tarea programada (con `-navegador` y `-navegador-programa`), lo abre y espera a que conteste en `/api/hola`; el panel abre moonlight-web y lo empareja con Sunshine solo |
+| 5. HTTPS | Que `tailscale serve` publique el menú (`https://<pc>.<red>.ts.net/`) | Corre `tailscale serve --bg --yes`; si la red de Tailscale todavía no tiene HTTPS, abre la página para activarlo y sigue (sin eso, en el navegador se juega igual pero sin joystick) |
 
 ### Opciones
 
@@ -86,8 +92,14 @@ sale bien, la ruta aparece en la última línea.
   joystick del celu llega a los juegos. Sunshine para Windows no lo trae (su otra opción,
   Virtual HID, es paga).
 - **CloudGaming Host** es el panel que usa el menú de la app: arranca juegos, empareja la app
-  con Sunshine sola (el PIN), mide los datos que usa el stream, etc. Solo atiende a la propia
-  PC y a la red de Tailscale; desde la red de casa solo deja bajar los APK.
+  con Sunshine sola (el PIN), mide los datos que usa el stream, busca los juegos instalados de
+  Steam y Epic para agregarlos, le dice a la app cuándo el juego ya tiene su ventana (pantalla
+  de carga), etc. Solo atiende a la propia PC y a la red de Tailscale; desde la red de casa
+  solo deja bajar los APK.
+- **moonlight-web-stream** (libre, GPL-3.0, de GitHub) es un cliente de Moonlight que pasa el
+  stream al navegador por WebRTC. Escucha solo en `127.0.0.1:47779`: se entra por el panel
+  (`/navegador/`), que le dice quién entra, le pone el estilo del menú y lo abre sin ventana
+  (es un programa de consola). El video va directo por la red de Tailscale (UDP 40000-40100).
 
 ### Qué queda instalado
 
@@ -97,8 +109,10 @@ sale bien, la ruta aparece en la última línea.
 | Sunshine | `C:\Program Files\Sunshine` (configuración y `sunshine.log` en `config\`) | Servicio «SunshineService», con Windows |
 | ViGEmBus | Driver del sistema | Con Windows |
 | CloudGaming Host | `C:\Program Files\CloudGaming` (programa y `descargas\*.apk`) | Tarea programada «CloudGaming Host», al iniciar sesión |
+| moonlight-web-stream | `C:\Program Files\CloudGaming\navegador` (programa, página y `server\config.json`) | Lo abre el panel, sin ventana, y lo vuelve a abrir si se cierra |
 | Datos del panel | `%APPDATA%\CloudGaming` (`sunshine.json`, `host.log`, consumo, sesiones) | — |
-| Regla del cortafuegos | «CloudGaming Host» | — |
+| Datos de moonlight-web | `%APPDATA%\CloudGaming\navegador\data.json` (usuario y emparejamiento). Corre sin permisos de administrador: en Archivos de programa no podría escribir | — |
+| Reglas del cortafuegos | «CloudGaming Host» y «CloudGaming Navegador» | — |
 
 La tarea programada corre el panel con la cuenta de quien instaló, **sin** permisos de
 administrador, con prioridad normal (lo que abre, como Battle.net, hereda esa prioridad), sin
@@ -114,6 +128,7 @@ límite de tiempo, y si se cierra por un error Windows lo vuelve a abrir al minu
 |---------|-----------|
 | `instalador.go` | `main`: opciones, pedido de permiso, el orden de los pasos, las instrucciones finales y lo que se ve en la consola (colores, preguntas, la contraseña oculta, la espera final) |
 | `pasos.go` | Cada paso (Tailscale, Sunshine, mando, cortafuegos, host) y la desinstalación |
+| `navegador.go` | moonlight-web-stream (bajarlo, descomprimirlo, su configuración, el cortafuegos) y la dirección HTTPS de Tailscale |
 | `registro.go` | El registro de la instalación: lo que se muestra, los programas que corre y, si algo falla, lo último de otros registros |
 | `sistema.go` | Lo de Windows: bajar archivos con avance, instalar MSI, servicios (`sc`, `net`), la IP de la casa, el navegador y las llamadas al sistema (permiso de administrador, modo de la consola) |
 | `adentro/` | No está en git: `empaquetar.sh` copia ahí el host para Windows y los APK, compila y la borra |
@@ -186,9 +201,21 @@ del panel la rechace), que Sunshine detecte ViGEmBus (`/api/virtual-input/status
 registro (con un error forzado, ocupando el puerto del panel, y diciendo que no al permiso:
 la carpeta se abre con el archivo marcado).
 
-**Sin probar**: el inicio de sesión real en Tailscale y un stream de verdad (la VM no tiene
-placa de video: Sunshine codifica por software). Tampoco con una cuenta de Windows que no sea
-administradora, ni en Windows 10.
+Con el host 1.4 (2026-12-07), también en la VM: la actualización desde el host 1.1 y la
+instalación desde cero (desinstalado, sin datos de moonlight-web ni clientes en Sunshine): el
+panel abre moonlight-web sin ventana y lo empareja con Sunshine solo (a los pocos segundos),
+su emparejamiento sobrevive a reiniciar el panel (sin clientes repetidos en Sunshine), su
+página llega con el estilo del menú. Con un «Steam» de mentira (la clave del registro, un
+`appmanifest` y un programa que abre una ventana en `steamapps\common`): el juego aparece en
+«Agregar un juego» (sin las herramientas de Steam), se agrega a Sunshine, el panel lo ve
+abierto y con ventana (15-30 ms por consulta, preguntándole directo a Windows) y
+`-cerrar-juego` lo cierra. Así se encontraron y arreglaron dos cosas: la ventana de consola de
+moonlight-web a la vista y que no podía guardar sus datos en Archivos de programa.
+
+**Sin probar**: el inicio de sesión real en Tailscale, la dirección HTTPS (`tailscale serve`)
+y un stream de verdad (la VM no tiene placa de video: Sunshine codifica por software). Tampoco
+con un Steam o un Epic reales, con una cuenta de Windows que no sea administradora, ni en
+Windows 10.
 
 ---
 

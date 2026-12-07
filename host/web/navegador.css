@@ -1,0 +1,362 @@
+/* La página del stream de moonlight-web-stream con el estilo del menú de CloudGaming.
+   La inyecta el host (ver host/navegador.go) junto con navegador.js. Todas las reglas
+   van con «body.stream» o con un id adelante, para ganarle a las suyas sin depender del
+   orden en que se cargan. */
+
+:root {
+  --h: 222;
+  --fondo-1: hsl(var(--h) 62% 30%);
+  --fondo-2: hsl(var(--h) 68% 13%);
+  --fondo-3: hsl(var(--h) 75% 5%);
+  --brillo: hsl(var(--h) 100% 82%);
+  --texto: #f3f6ff;
+  --texto-2: rgba(230, 237, 255, 0.66);
+  --linea: rgba(255, 255, 255, 0.14);
+  --vidrio: rgba(4, 9, 24, 0.62);
+  --panel: linear-gradient(160deg, hsl(var(--h) 55% 13% / 0.94), rgba(4, 9, 24, 0.96));
+  --resalte-borde: hsl(var(--h) 100% 82% / 0.6);
+  --resalte-fondo: hsl(var(--h) 80% 60% / 0.16);
+  --resalte-brillo: 0 0 18px hsl(var(--h) 100% 70% / 0.25);
+  --curva: cubic-bezier(0.2, 0.75, 0.2, 1);
+}
+
+body.stream {
+  font-family: "Roboto Flex", Roboto, "Segoe UI", system-ui, sans-serif;
+  text-shadow: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Los costados del video: el fondo del menú. */
+body.stream::before {
+  background: radial-gradient(130% 95% at 28% 18%, var(--fondo-1), var(--fondo-2) 52%, var(--fondo-3));
+}
+
+body.stream svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ------------------------------------------------------------- barra lateral */
+
+#sidebar-root .sidebar-background {
+  gap: 10px;
+  padding: 0 10px;
+  transition: transform 0.35s var(--curva);
+}
+
+/* Escondida asoma solo el botón (44 px + el margen). */
+#sidebar-root.sidebar-edge-left .sidebar-background { transform: translate(calc(-100% + 58px), -50%); }
+#sidebar-root.sidebar-edge-right .sidebar-background { transform: translate(calc(100% - 58px), -50%); }
+#sidebar-root.sidebar-edge-left.sidebar-show .sidebar-background,
+#sidebar-root.sidebar-edge-right.sidebar-show .sidebar-background { transform: translate(0, -50%); }
+
+#sidebar-root #sidebar-button {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--linea);
+  background: var(--vidrio);
+  color: var(--texto);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  transform: none;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+#sidebar-root #sidebar-button:hover,
+#sidebar-root #sidebar-button:focus-visible {
+  border-color: var(--resalte-borde);
+  background: hsl(var(--h) 60% 20% / 0.85);
+  box-shadow: var(--resalte-brillo);
+  outline: none;
+}
+#sidebar-root #sidebar-button .sidebar-button-image { display: none; }
+#sidebar-root #sidebar-button svg { width: 22px; height: 22px; display: block; }
+#sidebar-root #sidebar-button .cg-cerrar,
+#sidebar-root.sidebar-show #sidebar-button .cg-abrir { display: none; }
+#sidebar-root.sidebar-show #sidebar-button .cg-cerrar { display: block; }
+
+#sidebar-root .sidebar-content {
+  width: min(80vw, 330px);
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 18px 14px 16px;
+  border-radius: 18px;
+  border: 1px solid var(--linea);
+  background: var(--panel);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  color: var(--texto);
+  font-size: 15px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+/* Pantallas bajas (una notebook, la tele): sin la línea que explica, para que entre todo. */
+@media (max-height: 760px) {
+  #sidebar-root .sidebar-content { padding-top: 14px; }
+  #sidebar-root .cg-cabecera { padding-bottom: 10px; margin-bottom: 8px; }
+  #sidebar-root .sidebar-stream-buttons { gap: 4px; }
+  body.stream #sidebar-root .cg-opcion { padding: 8px 12px; }
+  body.stream #sidebar-root .cg-opcion small { display: none; }
+  body.stream #sidebar-root .cg-opcion.cg-armado small { display: block; }
+  #sidebar-root .sidebar-stream > div:not(.sidebar-stream-buttons) { margin-top: 10px; gap: 5px; }
+  #sidebar-root .cg-cabecera b { font-size: 17px; }
+}
+
+#sidebar-root .cg-cabecera {
+  padding: 0 4px 14px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--linea);
+}
+#sidebar-root .cg-cabecera small,
+#sidebar-root .sidebar-stream label {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--brillo);
+  opacity: 0.85;
+}
+#sidebar-root .cg-cabecera b {
+  display: block;
+  margin-top: 4px;
+  font-size: 19px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+#sidebar-root .sidebar-stream-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Las opciones, como las del menú: ícono, título y una línea que explica. */
+body.stream .cg-opcion {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  background-image: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  text-shadow: none;
+  box-shadow: none;
+  transform: none;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+body.stream .cg-opcion svg { width: 22px; height: 22px; flex: none; }
+body.stream .cg-opcion b { display: block; font-weight: 500; }
+body.stream .cg-opcion small { display: block; margin-top: 2px; font-size: 12px; color: var(--texto-2); }
+body.stream .cg-opcion:hover:not(:disabled),
+body.stream .cg-opcion:focus-visible {
+  border-color: var(--resalte-borde);
+  background: var(--resalte-fondo);
+  box-shadow: var(--resalte-brillo);
+  transform: none;
+  outline: none;
+}
+body.stream .cg-opcion:disabled { opacity: 0.6; background: rgba(255, 255, 255, 0.05); }
+
+/* Volver y terminar, separados del resto como en el menú del juego de la app. */
+body.stream .cg-opcion.cg-volver { margin-top: 8px; }
+body.stream .cg-opcion.cg-terminar { color: #ffc4c4; }
+body.stream .cg-opcion.cg-terminar:hover:not(:disabled),
+body.stream .cg-opcion.cg-terminar:focus-visible,
+body.stream .cg-opcion.cg-terminar.cg-armado {
+  border-color: rgba(255, 147, 147, 0.6);
+  background: rgba(255, 120, 120, 0.14);
+  box-shadow: 0 0 18px rgba(255, 120, 120, 0.2);
+}
+
+#sidebar-root .sidebar-stream > div:not(.sidebar-stream-buttons) {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 16px;
+}
+#sidebar-root .sidebar-stream label { padding-left: 4px; }
+
+/* Listas desplegables (las de la barra y las de sus ventanas). */
+body.stream #sidebar-root select,
+body.stream #modal-parent select,
+body.stream #modal-parent input[type="text"],
+body.stream #modal-parent .textlike {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 10px 36px 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--linea);
+  background-color: rgba(255, 255, 255, 0.06);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23dfe7ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 14px;
+  color: var(--texto);
+  font: inherit;
+  font-size: 14px;
+  box-shadow: none;
+  backdrop-filter: none;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+body.stream #modal-parent input[type="text"],
+body.stream #modal-parent .textlike { background-image: none; padding-right: 12px; }
+body.stream #sidebar-root select:hover:enabled,
+body.stream #sidebar-root select:focus-visible,
+body.stream #modal-parent select:hover:enabled,
+body.stream #modal-parent select:focus-visible,
+body.stream #modal-parent input[type="text"]:focus-visible {
+  border-color: var(--resalte-borde);
+  background-color: var(--resalte-fondo);
+  box-shadow: none;
+  outline: none;
+}
+body.stream select option { background: hsl(var(--h) 50% 10%); color: var(--texto); }
+
+/* --------------------------------------------------- ventanas (conexión, etc.) */
+
+body.stream #modal-overlay.modal-background:not(.modal-disabled) {
+  background-color: rgba(2, 6, 18, 0.55);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+body.stream #modal-parent.modal-content {
+  width: min(92vw, 460px);
+  max-height: 76vh;
+  margin: 14vh auto 0;
+  padding: 22px 20px 18px;
+  border-radius: 18px;
+  border: 1px solid var(--linea);
+  background: var(--panel);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  color: var(--texto);
+  font-size: 15px;
+}
+
+body.stream #modal-parent button {
+  margin: 10px 8px 0 0;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--linea);
+  background: rgba(255, 255, 255, 0.07);
+  background-image: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: 14px;
+  box-shadow: none;
+  transform: none;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+body.stream #modal-parent button:hover:not(:disabled),
+body.stream #modal-parent button:focus-visible {
+  border-color: var(--resalte-borde);
+  background: var(--resalte-fondo);
+  box-shadow: var(--resalte-brillo);
+  transform: none;
+  outline: none;
+}
+
+/* La de conexión: un título fijo y abajo, chico, el paso en el que va (o el error). */
+body.stream #modal-parent .modal-video-connect::before {
+  content: "Conexión con la PC";
+  font-size: 19px;
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+body.stream #modal-parent .modal-video-connect p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  margin: 0 0 4px;
+  color: var(--texto-2);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+body.stream #modal-parent .modal-video-connect-debug {
+  max-width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--linea);
+  background: rgba(0, 0, 0, 0.35);
+  font-family: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  font-size: 11px;
+  color: var(--texto-2);
+}
+
+/* ------------------------------------------------------------------- avisos */
+
+body.stream #notification-list .notification-list { margin-right: 18px; }
+body.stream #notification-list .notification-element,
+body.stream .toast {
+  margin-bottom: 14px;
+  padding: 11px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 147, 147, 0.5);
+  background: var(--vidrio);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: #ffd0d0;
+  font-size: 14px;
+}
+body.stream .toast { border-color: var(--linea); color: var(--texto); }
+body.stream .toast.success { border-color: rgba(134, 242, 184, 0.5); }
+body.stream .toast.warning { border-color: rgba(255, 215, 126, 0.5); }
+
+/* ------------------------------------------------------ teclado en pantalla */
+
+body.stream .stream-keyboard-simulated {
+  border-radius: 18px 18px 0 0;
+  border: 1px solid var(--linea);
+  border-bottom: none;
+  background: var(--panel);
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.5);
+}
+body.stream .stream-keyboard-simulated .stream-keyboard-simulated-key {
+  border-radius: 8px;
+  border: 1px solid var(--linea);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--texto);
+}
+body.stream .stream-keyboard-simulated .stream-keyboard-simulated-key:hover,
+body.stream .stream-keyboard-simulated .stream-keyboard-simulated-key:active {
+  border-color: var(--resalte-borde);
+  background: var(--resalte-fondo);
+}
+body.stream .stream-keyboard-simulated .stream-keyboard-simulated-key.toggle-on {
+  border-color: var(--brillo);
+  background: hsl(var(--h) 80% 60% / 0.28);
+  color: var(--texto);
+  box-shadow: none;
+}
+body.stream .stream-keyboard-native button {
+  border-color: var(--linea);
+  background: var(--vidrio);
+  color: var(--texto);
+}

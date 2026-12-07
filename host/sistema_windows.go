@@ -3,11 +3,13 @@ package main
 import (
 	"io"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -201,4 +203,197 @@ func abrirBattlenet() error {
 	}
 	go cmd.Wait()
 	return nil
+}
+
+// -------------------------------------------------------------------- juegos
+// Los instalados en la PC, para agregarlos a «Jugar» (ver juegos.go). En Windows Sunshine
+// abre las direcciones (steam://, com.epicgames.launcher://) como el Explorador.
+// Los juegos se reconocen por la carpeta donde están instalados («carpeta:<ruta>»): sus
+// procesos son los que corren un programa de ahí adentro.
+
+const puedeCerrarJuegos = true
+
+func juegoBattlenet() string { return "" }
+
+var (
+	procQueryFullProcessImageName = kernel32.NewProc("QueryFullProcessImageNameW")
+	procEnumWindows               = user32.NewProc("EnumWindows")
+	procGetWindowThreadProcessId  = user32.NewProc("GetWindowThreadProcessId")
+	procIsWindowVisible           = user32.NewProc("IsWindowVisible")
+)
+
+// rutaDelProceso: el programa que corre ese proceso ("" si no se puede ver).
+func rutaDelProceso(pid uint32) string {
+	const consultaLimitada = 0x1000 // PROCESS_QUERY_LIMITED_INFORMATION
+	proceso, err := syscall.OpenProcess(consultaLimitada, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer syscall.CloseHandle(proceso)
+	ruta := make([]uint16, 1024)
+	largo := uint32(len(ruta))
+	if r, _, _ := procQueryFullProcessImageName.Call(uintptr(proceso), 0,
+		uintptr(unsafe.Pointer(&ruta[0])), uintptr(unsafe.Pointer(&largo))); r == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(ruta[:largo])
+}
+
+// procesosDelJuego: los que corren un programa de la carpeta del juego. Se le pregunta
+// directo a Windows (con PowerShell tardaba segundos, y la app pregunta cada uno).
+func procesosDelJuego(cual string) []int {
+	tipo, carpeta, _ := strings.Cut(cual, ":")
+	if tipo != "carpeta" || carpeta == "" {
+		return nil
+	}
+	prefijo := strings.ToLower(strings.TrimRight(filepath.Clean(carpeta), `\`) + `\`)
+	foto, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil
+	}
+	defer syscall.CloseHandle(foto)
+	var proceso syscall.ProcessEntry32
+	proceso.Size = uint32(unsafe.Sizeof(proceso))
+	pids := []int{}
+	for err = syscall.Process32First(foto, &proceso); err == nil; err = syscall.Process32Next(foto, &proceso) {
+		if int(proceso.ProcessID) == os.Getpid() {
+			continue
+		}
+		if ruta := rutaDelProceso(proceso.ProcessID); strings.HasPrefix(strings.ToLower(ruta), prefijo) {
+			pids = append(pids, int(proceso.ProcessID))
+		}
+	}
+	return pids
+}
+
+// Para recorrer las ventanas: Windows llama a una función por cada una. Se arma una sola
+// vez (Go tiene un límite de estas funciones y no las libera) y se usa de a una consulta.
+var (
+	ventanasMu     sync.Mutex
+	ventanasPids   map[uint32]bool
+	ventanaVisible bool
+	porVentana     = syscall.NewCallback(func(ventana uintptr, _ uintptr) uintptr {
+		var pid uint32
+		procGetWindowThreadProcessId.Call(ventana, uintptr(unsafe.Pointer(&pid)))
+		if ventanasPids[pid] {
+			if visible, _, _ := procIsWindowVisible.Call(ventana); visible != 0 {
+				ventanaVisible = true
+				return 0 // listo, no hace falta seguir
+			}
+		}
+		return 1
+	})
+)
+
+// ventanaDelJuego: alguno de sus procesos tiene una ventana a la vista (el host corre en
+// la sesión de la persona, así que ve su escritorio).
+func ventanaDelJuego(_ string, pids []int) bool {
+	if len(pids) == 0 {
+		return false
+	}
+	ventanasMu.Lock()
+	defer ventanasMu.Unlock()
+	ventanasPids = map[uint32]bool{}
+	for _, pid := range pids {
+		ventanasPids[uint32(pid)] = true
+	}
+	ventanaVisible = false
+	procEnumWindows.Call(porVentana, 0)
+	return ventanaVisible
+}
+
+// cerrarJuego: primero les pide que se cierren (como la X de la ventana) y a los 10 s
+// los cierra a la fuerza.
+func cerrarJuego(cual string) {
+	pids := procesosDelJuego(cual)
+	if len(pids) == 0 {
+		return
+	}
+	log.Printf("cerrando %s: %d procesos", cual, len(pids))
+	args := []string{}
+	for _, pid := range pids {
+		args = append(args, "/PID", strconv.Itoa(pid))
+	}
+	correr(10*time.Second, "taskkill", args...)
+	for limite := time.Now().Add(10 * time.Second); time.Now().Before(limite); {
+		time.Sleep(500 * time.Millisecond)
+		if pids = procesosDelJuego(cual); len(pids) == 0 {
+			return
+		}
+	}
+	args = []string{"/F", "/T"}
+	for _, pid := range pids {
+		args = append(args, "/PID", strconv.Itoa(pid))
+	}
+	correr(10*time.Second, "taskkill", args...)
+}
+
+func scriptsMonitorVirtual() (string, string) { return "", "" }
+
+func juegosDelSistema() []juegoInstalado {
+	juegos := []juegoInstalado{}
+	if raiz := carpetaSteam(); raiz != "" {
+		for _, juego := range juegosSteam(raiz, func(id string) string { return "steam://rungameid/" + id }) {
+			juego.cerrar = ""
+			if juego.carpeta != "" {
+				juego.cerrar = "carpeta:" + juego.carpeta
+			}
+			juegos = append(juegos, juego)
+		}
+	}
+	return append(juegos, juegosEpic()...)
+}
+
+// carpetaSteam: donde está instalado Steam (lo anota en el registro del usuario).
+func carpetaSteam() string {
+	codigo, salida := correr(5*time.Second, "reg", "query", `HKCU\Software\Valve\Steam`, "/v", "SteamPath")
+	if codigo == 0 {
+		for _, linea := range strings.Split(salida, "\n") {
+			if _, ruta, ok := strings.Cut(linea, "REG_SZ"); ok {
+				if ruta = filepath.Clean(strings.TrimSpace(ruta)); existe(filepath.Join(ruta, "steamapps")) {
+					return ruta
+				}
+			}
+		}
+	}
+	if ruta := filepath.Join(os.Getenv("ProgramFiles(x86)"), "Steam"); existe(filepath.Join(ruta, "steamapps")) {
+		return ruta
+	}
+	return ""
+}
+
+// juegosEpic: los del Epic Games Launcher (un manifiesto .item por juego instalado).
+func juegosEpic() []juegoInstalado {
+	manifiestos, _ := filepath.Glob(filepath.Join(os.Getenv("ProgramData"), `Epic\EpicGamesLauncher\Data\Manifests\*.item`))
+	juegos := []juegoInstalado{}
+	for _, manifiesto := range manifiestos {
+		var m struct {
+			DisplayName          string
+			AppName              string
+			InstallLocation      string
+			AppCategories        []string
+			BIsIncompleteInstall bool `json:"bIsIncompleteInstall"`
+		}
+		if !leerJSON(manifiesto, &m) || m.AppName == "" || m.DisplayName == "" || m.BIsIncompleteInstall {
+			continue
+		}
+		esJuego := false
+		for _, categoria := range m.AppCategories {
+			esJuego = esJuego || categoria == "games"
+		}
+		if !esJuego {
+			continue
+		}
+		direccion := "com.epicgames.launcher://apps/" + url.PathEscape(m.AppName) + "?action=launch&silent=true"
+		juego := juegoInstalado{
+			ID: "epic:" + m.AppName, Nombre: m.DisplayName, Origen: "Epic Games",
+			separado: direccion, firma: direccion,
+		}
+		if m.InstallLocation != "" {
+			juego.carpeta = m.InstallLocation
+			juego.cerrar = "carpeta:" + m.InstallLocation
+		}
+		juegos = append(juegos, juego)
+	}
+	return juegos
 }

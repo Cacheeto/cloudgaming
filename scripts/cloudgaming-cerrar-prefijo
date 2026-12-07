@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Cierra todo lo que corre dentro de un prefijo de Wine (juego, launcher, wineserver).
+#
+#   cloudgaming-cerrar-prefijo <carpeta del prefijo>
+#
+# Para los juegos de Lutris en Sunshine, en los dos prep-cmd:
+#   do:   antes del stream, así el juego arranca de cero con el monitor virtual del celu
+#         (Wine se queda con el tamaño de pantalla que vio al arrancar; mismo problema
+#         que WoW, ver cloudgaming-battlenet-de-cero).
+#   undo: al terminar la sesión, así el juego no queda abierto en la PC.
+#
+# Encuentra los procesos por su entorno: Lutris les pone WINEPREFIX=<prefijo> y Proton
+# (vía umu) STEAM_COMPAT_DATA_PATH=<prefijo> y WINEPREFIX=<prefijo>/pfx.
+# Nunca falla: si devolviera error, Sunshine no abriría el stream.
+set -u
+
+[ $# -ge 1 ] && [ -n "$1" ] || { echo "Uso: $0 <carpeta del prefijo>" >&2; exit 0; }
+prefijo=$(realpath -m -- "$1")
+
+del_prefijo() { # <pid> → 0 si el proceso corre dentro del prefijo
+	local var valor
+	while IFS= read -r -d '' var; do
+		case $var in
+		WINEPREFIX=* | STEAM_COMPAT_DATA_PATH=*)
+			valor=${var#*=}
+			valor=${valor%/}
+			valor=${valor%/pfx}
+			# En Bazzite /home es un enlace a /var/home: comparar las rutas reales.
+			[ "$valor" = "$prefijo" ] || [ "$(realpath -m -- "$valor")" = "$prefijo" ] && return 0
+			;;
+		esac
+	# (el 2> va primero: los procesos de otros usuarios no se pueden leer)
+	done 2>/dev/null <"/proc/$1/environ"
+	return 1
+}
+
+procesos() {
+	local dir pid
+	for dir in /proc/[0-9]*; do
+		pid=${dir#/proc/}
+		[ "$pid" = $$ ] && continue
+		del_prefijo "$pid" && echo "$pid"
+	done
+}
+
+pids=$(procesos)
+[ -z "$pids" ] && exit 0
+echo "Cerrando $(echo $pids | wc -w) procesos del prefijo $prefijo"
+kill -TERM $pids 2>/dev/null
+for _ in $(seq 20); do
+	sleep 0.5
+	pids=$(procesos)
+	[ -z "$pids" ] && exit 0
+done
+echo "Siguen abiertos, se cierran a la fuerza: $pids"
+kill -KILL $pids 2>/dev/null
+exit 0
